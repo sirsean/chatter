@@ -17,7 +17,7 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "chatter"
-database_id = "local-chatter-db"
+database_id = "d147d39a-9f21-4495-a00f-7b2df142fa9b"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
@@ -29,4 +29,4 @@ APP_NAME = "Chatter"
 ADMIN_USERNAME = "admin"
 VAPID_SUBJECT = "https://chatter.sirsean.me"
 # Public key only (private key goes in secrets / .dev.vars)
-VAPID_PUBLIC_KEY = "BONEvb67Wxq4JCJqvvIs6jcQIcjcEq70dzUUi-ozW5kKPlickFoRellhHnLPVJZGPxs4nnBlFIJfbgf7I_Dg4A4"
+VAPID_PUBLIC_KEY = "BPjbUbnReaJbKI4KldX9Qx2W6TWZ_-ksGVnS9wGSDPqmZOuVvBSpkIh9HvzeyqbM5ZQYWtkfnI4o5lQGWUftFwg"

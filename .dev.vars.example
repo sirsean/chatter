@@ -1,0 +1,5 @@
+# Copy to .dev.vars and fill in values for local wrangler dev
+ADMIN_BOOTSTRAP_PASSWORD=changeme-admin-password
+VAPID_PRIVATE_KEY=
+VAPID_PUBLIC_KEY=
+VAPID_SUBJECT=https://chatter.sirsean.me

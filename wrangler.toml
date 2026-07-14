@@ -1,0 +1,32 @@
+name = "chatter"
+main = "worker/src/index.ts"
+compatibility_date = "2025-07-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+routes = [
+  { pattern = "chatter.sirsean.me", custom_domain = true }
+]
+
+[assets]
+directory = "./client/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "chatter"
+database_id = "local-chatter-db"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "chatter-media"
+
+[vars]
+APP_NAME = "Chatter"
+ADMIN_USERNAME = "admin"
+VAPID_SUBJECT = "https://chatter.sirsean.me"
+# Public key only (private key goes in secrets / .dev.vars)
+VAPID_PUBLIC_KEY = "BONEvb67Wxq4JCJqvvIs6jcQIcjcEq70dzUUi-ozW5kKPlickFoRellhHnLPVJZGPxs4nnBlFIJfbgf7I_Dg4A4"

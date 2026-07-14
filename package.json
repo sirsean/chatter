@@ -1,0 +1,38 @@
+{
+  "name": "chatter",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm run build:client && wrangler dev",
+    "dev:client": "vite --config client/vite.config.ts",
+    "build": "npm run build:client",
+    "build:client": "vite build --config client/vite.config.ts",
+    "deploy": "npm run build:client && wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply chatter --local",
+    "db:migrate:remote": "wrangler d1 migrations apply chatter --remote",
+    "cf-typegen": "wrangler types",
+    "bootstrap:admin": "node scripts/bootstrap-admin.mjs",
+    "generate:favicon": "node scripts/generate-favicon.mjs"
+  },
+  "dependencies": {
+    "@block65/webcrypto-web-push": "^1.0.2",
+    "hono": "^4.8.4",
+    "openai": "^6.47.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-router-dom": "^7.6.3"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250712.0",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.6",
+    "@vitejs/plugin-react": "^4.6.0",
+    "dotenv": "^17.4.2",
+    "sharp": "^0.35.3",
+    "typescript": "^5.8.3",
+    "vite": "^7.0.4",
+    "web-push": "^3.6.7",
+    "wrangler": "^4.24.0"
+  }
+}

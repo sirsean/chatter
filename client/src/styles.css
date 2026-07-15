@@ -279,6 +279,16 @@ input:focus,
   cursor: pointer;
 }
 
+.push-banner.on,
+.push-banner:disabled {
+  cursor: default;
+  opacity: 0.85;
+  border-style: solid;
+  border-color: rgba(47, 158, 110, 0.35);
+  background: rgba(47, 158, 110, 0.1);
+  color: var(--leaf);
+}
+
 .convos,
 .pending-list,
 .peer-list {

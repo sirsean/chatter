@@ -18,21 +18,42 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   }
 }
 
-export async function enablePush(): Promise<boolean> {
-  if (!("Notification" in window) || !("PushManager" in window)) return false;
+export type PushStatus = "unsupported" | "denied" | "off" | "on";
+
+/** Read whether this browser already has an active push subscription. */
+export async function getPushStatus(): Promise<PushStatus> {
+  if (!("Notification" in window) || !("PushManager" in window) || !("serviceWorker" in navigator)) {
+    return "unsupported";
+  }
+  if (Notification.permission === "denied") return "denied";
+
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (!reg) return Notification.permission === "granted" ? "off" : "off";
+
+  const sub = await reg.pushManager.getSubscription();
+  if (sub) return "on";
+  return "off";
+}
+
+export async function enablePush(): Promise<PushStatus> {
+  if (!("Notification" in window) || !("PushManager" in window)) return "unsupported";
   const reg = await registerServiceWorker();
-  if (!reg) return false;
+  if (!reg) return "unsupported";
 
   const permission = await Notification.requestPermission();
-  if (permission !== "granted") return false;
+  if (permission === "denied") return "denied";
+  if (permission !== "granted") return "off";
 
   const { publicKey } = await api.vapidKey();
-  if (!publicKey) return false;
+  if (!publicKey) return "unsupported";
 
-  const sub = await reg.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
-  });
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(publicKey) as BufferSource,
+    });
+  }
   await api.pushSubscribe(sub.toJSON());
-  return true;
+  return "on";
 }

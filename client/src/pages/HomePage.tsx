@@ -1,10 +1,10 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, displayName, type ConversationListItem, type PublicUser } from "../api";
 import { useAuth } from "../auth";
 import { Avatar } from "../components/Avatar";
 import { usePolling } from "../hooks/usePolling";
-import { enablePush } from "../push";
+import { enablePush, getPushStatus, type PushStatus } from "../push";
 
 function previewText(c: ConversationListItem): string {
   const m = c.last_message;
@@ -31,7 +31,7 @@ export function HomePage() {
   const [conversations, setConversations] = useState<ConversationListItem[]>([]);
   const [peers, setPeers] = useState<PublicUser[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pushNote, setPushNote] = useState("");
+  const [pushStatus, setPushStatus] = useState<PushStatus | null>(null);
 
   const load = useCallback(async () => {
     const res = await api.conversations();
@@ -39,6 +39,11 @@ export function HomePage() {
   }, []);
 
   usePolling(load, 3000, !!user);
+
+  useEffect(() => {
+    if (!user) return;
+    void getPushStatus().then(setPushStatus);
+  }, [user]);
 
   async function openPicker() {
     const res = await api.users();
@@ -59,13 +64,22 @@ export function HomePage() {
   }
 
   async function onEnablePush() {
+    if (pushStatus === "on" || pushStatus === "unsupported" || pushStatus === "denied") return;
     try {
-      const ok = await enablePush();
-      setPushNote(ok ? "Notifications on." : "Notifications not available on this device.");
+      setPushStatus(await enablePush());
     } catch {
-      setPushNote("Could not enable notifications.");
+      setPushStatus("off");
     }
   }
+
+  const pushLabel =
+    pushStatus === "on"
+      ? "Notifications on"
+      : pushStatus === "denied"
+        ? "Notifications blocked in browser settings"
+        : pushStatus === "unsupported"
+          ? "Notifications not available on this device"
+          : "Enable push notifications";
 
   if (!user) return null;
 
@@ -93,9 +107,16 @@ export function HomePage() {
             Start a chat
           </button>
         </div>
-        <button className="push-banner" type="button" onClick={() => void onEnablePush()}>
-          {pushNote || "Enable push notifications"}
-        </button>
+        {pushStatus !== null && (
+          <button
+            className={`push-banner${pushStatus === "on" ? " on" : ""}`}
+            type="button"
+            onClick={() => void onEnablePush()}
+            disabled={pushStatus === "on" || pushStatus === "unsupported" || pushStatus === "denied"}
+          >
+            {pushLabel}
+          </button>
+        )}
 
         {conversations.length === 0 ? (
           <div className="empty-state">

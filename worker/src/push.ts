@@ -43,12 +43,23 @@ export async function deletePushSubscription(db: D1Database, userId: string, end
     .run();
 }
 
+function endpointHost(endpoint: string): string {
+  try {
+    return new URL(endpoint).host;
+  } catch {
+    return "invalid-endpoint";
+  }
+}
+
 export async function notifyUser(
   env: Env,
   userId: string,
   payload: { title: string; body: string; url?: string },
 ): Promise<void> {
-  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) return;
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
+    console.warn("push.skip", { userId, reason: "missing_vapid_keys" });
+    return;
+  }
 
   const { results } = await env.DB.prepare(
     `SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?`,
@@ -57,7 +68,10 @@ export async function notifyUser(
     .all<PushRow>();
 
   const rows = results ?? [];
-  if (!rows.length) return;
+  if (!rows.length) {
+    console.warn("push.skip", { userId, reason: "no_subscriptions" });
+    return;
+  }
 
   const vapid = {
     subject: env.VAPID_SUBJECT || "https://chatter.sirsean.me",
@@ -65,8 +79,17 @@ export async function notifyUser(
     privateKey: env.VAPID_PRIVATE_KEY,
   };
 
+  console.log("push.notify", {
+    userId,
+    subscriptionCount: rows.length,
+    title: payload.title,
+    url: payload.url ?? null,
+  });
+
   await Promise.all(
     rows.map(async (row) => {
+      const host = endpointHost(row.endpoint);
+      console.log("push.send", { userId, subscriptionId: row.id, host });
       try {
         const subscription = {
           endpoint: row.endpoint,
@@ -87,9 +110,39 @@ export async function notifyUser(
         const res = await fetch(row.endpoint, built);
         if (res.status === 404 || res.status === 410) {
           await env.DB.prepare(`DELETE FROM push_subscriptions WHERE id = ?`).bind(row.id).run();
+          console.warn("push.failed", {
+            userId,
+            subscriptionId: row.id,
+            host,
+            status: res.status,
+            removed: true,
+          });
+          return;
         }
-      } catch {
-        // Ignore per-subscription push failures
+        if (!res.ok) {
+          const detail = (await res.text().catch(() => "")).slice(0, 200);
+          console.error("push.failed", {
+            userId,
+            subscriptionId: row.id,
+            host,
+            status: res.status,
+            detail: detail || null,
+          });
+          return;
+        }
+        console.log("push.succeeded", {
+          userId,
+          subscriptionId: row.id,
+          host,
+          status: res.status,
+        });
+      } catch (err) {
+        console.error("push.failed", {
+          userId,
+          subscriptionId: row.id,
+          host,
+          error: err instanceof Error ? err.message : String(err),
+        });
       }
     }),
   );

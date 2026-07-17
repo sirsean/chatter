@@ -349,13 +349,14 @@ app.post("/api/conversations/:id/messages", requireAuth({ approved: true }), asy
         : media_type === "video"
           ? "sent a video"
           : "sent a message";
-    c.executionCtx.waitUntil(
-      notifyUser(c.env, peer.id, {
-        title: me.display_name || me.username,
-        body: preview,
-        url: `/chat/${conversationId}`,
-      }),
-    );
+    // Await (not waitUntil): some sends saved the message but never made the push fetch.
+    await notifyUser(c.env, peer.id, {
+      title: me.display_name || me.username,
+      body: preview,
+      url: `/chat/${conversationId}`,
+    });
+  } else {
+    console.warn("push.skip", { conversationId, reason: "no_peer" });
   }
 
   return c.json({

@@ -425,6 +425,8 @@ app.delete("/api/push/subscribe", requireAuth({ approved: true }), async (c) => 
 
 app.all("*", async (c) => c.env.ASSETS.fetch(c.req.raw));
 
+export { app };
+
 const worker: ExportedHandler<Env> = {
   fetch: (request, env, ctx) => app.fetch(request, env, ctx),
   queue: (batch, env) => handlePushQueue(batch as MessageBatch<PushJob>, env),

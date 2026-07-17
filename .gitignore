@@ -1,6 +1,7 @@
 node_modules
 dist
 client/dist
+coverage
 .wrangler
 .dev.vars
 .DS_Store

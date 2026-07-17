@@ -94,12 +94,22 @@ After first deploy, open the site once so the admin user is created from `ADMIN_
 - New messages enqueue a job on Cloudflare Queues (`chatter-push`); a consumer Worker delivers Web Push to the recipient’s subscriptions (with retries and a dead-letter queue).
 - Worker logs: `push.enqueued`, `push.dequeue`, `push.send`, `push.succeeded` / `push.failed`.
 
+## Tests
+
+```bash
+npm test          # single run
+npm run test:watch
+```
+
+Vitest covers worker auth/crypto, media validation, D1 helpers (via `node:sqlite`), push enqueue/notify/queue consumer behavior, client API helpers, and Hono API flows (signup → approve → message → push enqueue).
+
 ## Project layout
 
 ```
 client/          React SPA + service worker
 worker/src/      Hono API
 migrations/      D1 SQL migrations
+tests/           Vitest unit + API integration tests
 scripts/         Admin password hash helper
 wrangler.toml    Workers / D1 / R2 / assets config
 ```

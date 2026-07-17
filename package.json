@@ -13,7 +13,9 @@
     "db:migrate:remote": "wrangler d1 migrations apply chatter --remote",
     "cf-typegen": "wrangler types",
     "bootstrap:admin": "node scripts/bootstrap-admin.mjs",
-    "generate:favicon": "node scripts/generate-favicon.mjs"
+    "generate:favicon": "node scripts/generate-favicon.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@block65/webcrypto-web-push": "^1.0.2",
@@ -25,13 +27,17 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250712.0",
+    "@types/node": "^26.1.1",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^4.6.0",
+    "@vitest/coverage-v8": "^4.1.10",
     "dotenv": "^17.4.2",
+    "happy-dom": "^20.10.6",
     "sharp": "^0.35.3",
     "typescript": "^5.8.3",
     "vite": "^7.0.4",
+    "vitest": "^4.1.10",
     "web-push": "^3.6.7",
     "wrangler": "^4.24.0"
   }

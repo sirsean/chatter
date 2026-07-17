@@ -1,5 +1,5 @@
 import { buildPushPayload } from "@block65/webcrypto-web-push";
-import type { Env } from "./types";
+import type { Env, PushJob } from "./types";
 
 type PushRow = {
   id: string;
@@ -51,16 +51,34 @@ function endpointHost(endpoint: string): string {
   }
 }
 
+export type NotifyOutcome = {
+  /** True when there is nothing left to retry (success or intentional skip). */
+  ok: boolean;
+};
+
+/** Enqueue a push job. Returns once the write is acknowledged by Queues. */
+export async function enqueuePush(env: Env, job: PushJob): Promise<void> {
+  await env.PUSH_QUEUE.send(job);
+  console.log("push.enqueued", {
+    userId: job.userId,
+    title: job.title,
+    url: job.url ?? null,
+  });
+}
+
+/**
+ * Deliver a push to all of a user's subscriptions.
+ * Never throws — returns `{ ok: false }` when the consumer should retry.
+ */
 export async function notifyUser(
   env: Env,
   userId: string,
   payload: { title: string; body: string; url?: string },
-): Promise<void> {
-  // Never throw — push must not fail message delivery.
+): Promise<NotifyOutcome> {
   try {
     if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
       console.warn("push.skip", { userId, reason: "missing_vapid_keys" });
-      return;
+      return { ok: true };
     }
 
     const { results } = await env.DB.prepare(
@@ -72,7 +90,7 @@ export async function notifyUser(
     const rows = results ?? [];
     if (!rows.length) {
       console.warn("push.skip", { userId, reason: "no_subscriptions" });
-      return;
+      return { ok: true };
     }
 
     const vapid = {
@@ -88,6 +106,7 @@ export async function notifyUser(
       url: payload.url ?? null,
     });
 
+    let failures = 0;
     await Promise.all(
       rows.map(async (row) => {
         const host = endpointHost(row.endpoint);
@@ -119,9 +138,11 @@ export async function notifyUser(
               status: res.status,
               removed: true,
             });
+            // Gone subscription — don't retry; nothing useful left for this row.
             return;
           }
           if (!res.ok) {
+            failures += 1;
             const detail = (await res.text().catch(() => "")).slice(0, 200);
             console.error("push.failed", {
               userId,
@@ -139,6 +160,7 @@ export async function notifyUser(
             status: res.status,
           });
         } catch (err) {
+          failures += 1;
           console.error("push.failed", {
             userId,
             subscriptionId: row.id,
@@ -148,10 +170,36 @@ export async function notifyUser(
         }
       }),
     );
+
+    return { ok: failures === 0 };
   } catch (err) {
     console.error("push.notify_error", {
       userId,
       error: err instanceof Error ? err.message : String(err),
     });
+    return { ok: false };
+  }
+}
+
+/** Process a batch of push jobs from chatter-push. */
+export async function handlePushQueue(batch: MessageBatch<PushJob>, env: Env): Promise<void> {
+  for (const msg of batch.messages) {
+    const job = msg.body;
+    console.log("push.dequeue", {
+      userId: job.userId,
+      attempts: msg.attempts,
+      title: job.title,
+    });
+    const outcome = await notifyUser(env, job.userId, {
+      title: job.title,
+      body: job.body,
+      url: job.url,
+    });
+    if (outcome.ok) {
+      msg.ack();
+    } else {
+      console.warn("push.retry", { userId: job.userId, attempts: msg.attempts });
+      msg.retry();
+    }
   }
 }

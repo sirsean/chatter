@@ -34,8 +34,8 @@ import {
   maxBytesFor,
   putMediaObject,
 } from "./media";
-import { deletePushSubscription, notifyUser, savePushSubscription } from "./push";
-import type { AppVariables, Env } from "./types";
+import { deletePushSubscription, enqueuePush, handlePushQueue, savePushSubscription } from "./push";
+import type { AppVariables, Env, PushJob } from "./types";
 
 type App = { Bindings: Env; Variables: AppVariables };
 
@@ -349,12 +349,21 @@ app.post("/api/conversations/:id/messages", requireAuth({ approved: true }), asy
         : media_type === "video"
           ? "sent a video"
           : "sent a message";
-    // Await (not waitUntil): some sends saved the message but never made the push fetch.
-    await notifyUser(c.env, peer.id, {
-      title: me.display_name || me.username,
-      body: preview,
-      url: `/chat/${conversationId}`,
-    });
+    try {
+      await enqueuePush(c.env, {
+        userId: peer.id,
+        title: me.display_name || me.username,
+        body: preview,
+        url: `/chat/${conversationId}`,
+      });
+    } catch (err) {
+      // Message is already saved; don't fail the send if the queue write fails.
+      console.error("push.enqueue_failed", {
+        conversationId,
+        userId: peer.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   } else {
     console.warn("push.skip", { conversationId, reason: "no_peer" });
   }
@@ -416,4 +425,9 @@ app.delete("/api/push/subscribe", requireAuth({ approved: true }), async (c) => 
 
 app.all("*", async (c) => c.env.ASSETS.fetch(c.req.raw));
 
-export default app;
+const worker: ExportedHandler<Env> = {
+  fetch: (request, env, ctx) => app.fetch(request, env, ctx),
+  queue: (batch, env) => handlePushQueue(batch as MessageBatch<PushJob>, env),
+};
+
+export default worker;

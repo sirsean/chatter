@@ -91,7 +91,8 @@ After first deploy, open the site once so the admin user is created from `ADMIN_
 
 - Works in browsers that support the Push API (Chrome/Edge/Firefox; Safari/iOS only after **Add to Home Screen**).
 - After login, tap **Enable push notifications** on the home screen.
-- New messages trigger a push to the recipient’s subscriptions.
+- New messages enqueue a job on Cloudflare Queues (`chatter-push`); a consumer Worker delivers Web Push to the recipient’s subscriptions (with retries and a dead-letter queue).
+- Worker logs: `push.enqueued`, `push.dequeue`, `push.send`, `push.succeeded` / `push.failed`.
 
 ## Project layout
 

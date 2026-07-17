@@ -24,6 +24,18 @@ migrations_dir = "migrations"
 binding = "MEDIA"
 bucket_name = "chatter-media"
 
+[[queues.producers]]
+binding = "PUSH_QUEUE"
+queue = "chatter-push"
+
+[[queues.consumers]]
+queue = "chatter-push"
+max_batch_size = 10
+max_batch_timeout = 1
+max_retries = 5
+dead_letter_queue = "chatter-push-dlq"
+retry_delay = 10
+
 [vars]
 APP_NAME = "Chatter"
 ADMIN_USERNAME = "admin"

@@ -46,10 +46,19 @@ export type Message = {
   created_at: string;
 };
 
+/** Job body written to PUSH_QUEUE by the message API. */
+export type PushJob = {
+  userId: string;
+  title: string;
+  body: string;
+  url?: string;
+};
+
 export type Env = {
   DB: D1Database;
   MEDIA: R2Bucket;
   ASSETS: Fetcher;
+  PUSH_QUEUE: Queue<PushJob>;
   APP_NAME: string;
   VAPID_PUBLIC_KEY: string;
   VAPID_PRIVATE_KEY?: string;

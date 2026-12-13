@@ -404,7 +404,8 @@ input:focus,
   }
 }
 
-.chat-shell {
+.app-shell.chat-shell {
+  min-height: 0;
   height: 100vh;
   max-height: 100dvh;
 }
@@ -430,8 +431,13 @@ input:focus,
 
 .messages {
   flex: 1;
+  position: relative;
   overflow-y: auto;
+  overflow-anchor: none;
   padding: 16px 14px 12px;
+}
+
+.message-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -590,7 +596,7 @@ input:focus,
     overflow: hidden;
   }
 
-  .chat-shell {
+  .app-shell.chat-shell {
     height: calc(100vh - 36px);
     max-height: calc(100dvh - 36px);
   }

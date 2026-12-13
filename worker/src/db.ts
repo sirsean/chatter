@@ -73,7 +73,7 @@ export async function listConversationsForUser(db: D1Database, userId: string): 
     const last = await db
       .prepare(
         `SELECT id, body, media_type, sender_id, created_at FROM messages
-         WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 1`,
+         WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`,
       )
       .bind(c.id)
       .first<{
@@ -173,32 +173,39 @@ export async function getConversationPeer(
   );
 }
 
+const MESSAGE_PAGE_SIZE = 40;
+
 export async function listMessages(
   db: D1Database,
   conversationId: string,
-  since?: string,
-  limit = 100,
-): Promise<Message[]> {
-  if (since) {
-    const { results } = await db
-      .prepare(
-        `SELECT * FROM messages WHERE conversation_id = ? AND created_at > ?
-         ORDER BY created_at ASC LIMIT ?`,
-      )
-      .bind(conversationId, since, limit)
-      .all<Message>();
-    return results ?? [];
+  { before, after, since }: { before?: string; after?: string; since?: string } = {},
+) {
+  // The conversation/created_at index ends in rowid, giving same-ms sends
+  // insertion order. Resolve the public message ID within this chat only.
+  const forward = !!(after || since);
+  const order = forward ? "ASC" : "DESC";
+  const values = [conversationId];
+  let boundary = "";
+  const cursor = before || after;
+  if (cursor) {
+    boundary = `AND (created_at, rowid) ${before ? "<" : ">"} (
+      SELECT created_at, rowid FROM messages WHERE conversation_id = ? AND id = ?
+    )`;
+    values.push(conversationId, cursor);
+  } else if (since) {
+    boundary = "AND created_at > ?";
+    values.push(since);
   }
   const { results } = await db
     .prepare(
-      `SELECT * FROM (
-         SELECT * FROM messages WHERE conversation_id = ?
-         ORDER BY created_at DESC LIMIT ?
-       ) ORDER BY created_at ASC`,
+      `SELECT * FROM messages WHERE conversation_id = ? ${boundary}
+       ORDER BY created_at ${order}, rowid ${order} LIMIT ?`,
     )
-    .bind(conversationId, limit)
+    .bind(...values, MESSAGE_PAGE_SIZE + 1)
     .all<Message>();
-  return results ?? [];
+  const messages = results.slice(0, MESSAGE_PAGE_SIZE);
+  if (!forward) messages.reverse();
+  return { messages, hasMore: results.length > MESSAGE_PAGE_SIZE };
 }
 
 export async function markConversationRead(
@@ -211,7 +218,8 @@ export async function markConversationRead(
     .prepare(
       `INSERT INTO read_cursors (user_id, conversation_id, last_read_at)
        VALUES (?, ?, ?)
-       ON CONFLICT(user_id, conversation_id) DO UPDATE SET last_read_at = excluded.last_read_at`,
+       ON CONFLICT(user_id, conversation_id) DO UPDATE
+       SET last_read_at = MAX(last_read_at, excluded.last_read_at)`,
     )
     .bind(userId, conversationId, at)
     .run();

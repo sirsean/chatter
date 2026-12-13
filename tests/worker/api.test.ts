@@ -315,6 +315,42 @@ describe("API integration", () => {
     });
   });
 
+  it("walks bounded message pages in both directions across timestamp ties", async () => {
+    const { dadCookie } = await seedApprovedPair();
+    const { conversationId, bowieId: sender } = await startChat(dadCookie);
+    const path = `/api/conversations/${conversationId}/messages`;
+    const headers = { Cookie: dadCookie };
+    async function page(query = "") {
+      const res = await fetchApi(path + query, { headers });
+      expect(res.status).toBe(200);
+      const { messages, hasMore } = await json<{ messages: { id: string }[]; hasMore: boolean }>(res);
+      return { ids: messages.map((m) => m.id), hasMore };
+    }
+
+    expect(await page()).toEqual({ ids: [], hasMore: false });
+    const ids = Array.from({ length: 85 }, (_, i) => `message-${85 - i}`);
+    for (const mid of ids) {
+      await env.DB.prepare(
+        "INSERT INTO messages (id, conversation_id, sender_id, body, created_at) VALUES (?, ?, ?, ?, ?)",
+      ).bind(mid, conversationId, sender, mid, "2026-07-16T12:00:00.000Z").run();
+    }
+
+    expect(await page(`?before=${ids[40]}`)).toEqual({ ids: ids.slice(0, 40), hasMore: false });
+    // Fetching history alone must not mark the conversation read.
+    const cursors = await env.DB.prepare("SELECT * FROM read_cursors").all();
+    expect(cursors.results).toHaveLength(0);
+    const newest = await page();
+    expect(newest).toEqual({ ids: ids.slice(45), hasMore: true });
+    const older = await page(`?before=${newest.ids[0]}`);
+    expect(older).toEqual({ ids: ids.slice(5, 45), hasMore: true });
+    expect(await page(`?before=${older.ids[0]}`)).toEqual({ ids: ids.slice(0, 5), hasMore: false });
+    const next = await page(`?after=${ids[4]}`);
+    expect(next).toEqual({ ids: ids.slice(5, 45), hasMore: true });
+    expect(await page(`?after=${next.ids.at(-1)}`)).toEqual({ ...newest, hasMore: false });
+    expect(await page(`?after=${ids.at(-1)}`)).toEqual({ ids: [], hasMore: false });
+    expect((await fetchApi(path + "?before=a&after=b", { headers })).status).toBe(400);
+  });
+
   describe("media messages and serving", () => {
     it("stores an image message in R2 and serves it", async () => {
       const { dadCookie, bowieCookie } = await seedApprovedPair();

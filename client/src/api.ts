@@ -78,10 +78,10 @@ export const api = {
     }),
   conversation: (id: string) =>
     request<{ id: string; peer: PublicUser }>(`/api/conversations/${id}`),
-  messages: (id: string, since?: string) =>
-    request<{ messages: Message[] }>(
-      `/api/conversations/${id}/messages${since ? `?since=${encodeURIComponent(since)}` : ""}`,
-    ),
+  messages: (id: string, cursor?: { before: string } | { after: string }) => {
+    const query = cursor ? `?${new URLSearchParams(cursor)}` : "";
+    return request<{ messages: Message[]; hasMore: boolean }>(`/api/conversations/${id}/messages${query}`);
+  },
   sendMessage: async (id: string, payload: { body?: string; media?: File }) => {
     if (payload.media) {
       const form = new FormData();

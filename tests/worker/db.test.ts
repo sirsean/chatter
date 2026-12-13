@@ -190,10 +190,10 @@ describe("db helpers", () => {
           .run();
       }
 
-      const all = await listMessages(db, id);
+      const { messages: all } = await listMessages(db, id);
       expect(all.map((m) => m.body)).toEqual(["one", "two", "three"]);
 
-      const since = await listMessages(db, id, "2026-07-16T10:30:00.000Z");
+      const { messages: since } = await listMessages(db, id, { since: "2026-07-16T10:30:00.000Z" });
       expect(since.map((m) => m.body)).toEqual(["two", "three"]);
     });
   });

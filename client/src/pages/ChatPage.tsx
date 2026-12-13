@@ -1,15 +1,45 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, displayName, mediaUrl, type Message, type PublicUser } from "../api";
 import { useAuth } from "../auth";
 import { Avatar } from "../components/Avatar";
+import { useChatScroll } from "../hooks/useChatScroll";
 import { usePolling } from "../hooks/usePolling";
 
 const EMOJIS = ["😀", "😂", "😍", "🥰", "😎", "🤔", "👍", "❤️", "🎉", "🌟", "🐶", "🌈"];
 
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+
+const MessageRows = memo(function MessageRows({ messages, userId }: { messages: Message[]; userId: string }) {
+  return messages.map((m) => {
+    const side = m.sender_id === userId ? "mine" : "theirs";
+    const src = mediaUrl(m.media_key);
+    return (
+      <div key={m.id} className={`bubble-row ${side}`}>
+        <div className={`bubble ${side}`}>
+          {m.body && <p className="bubble-text">{m.body}</p>}
+          {src && m.media_type === "image" && (
+            <a href={src} target="_blank" rel="noreferrer">
+              <img className="bubble-media" src={src} alt="View image" loading="lazy" />
+            </a>
+          )}
+          {src && m.media_type === "video" && (
+            <video className="bubble-media" src={src} preload="metadata" controls playsInline />
+          )}
+          <time>{timeFormat.format(new Date(m.created_at))}</time>
+        </div>
+      </div>
+    );
+  });
+});
+
 export function ChatPage() {
-  const { id = "" } = useParams();
+  const { id } = useParams();
   const { user } = useAuth();
+  return id && user ? <Chat key={id} id={id} user={user} /> : null;
+}
+
+function Chat({ id, user }: { id: string; user: PublicUser }) {
   const [peer, setPeer] = useState<PublicUser | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [text, setText] = useState("");
@@ -17,43 +47,66 @@ export function ChatPage() {
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
-  const bottomRef = useRef<HTMLDivElement>(null);
-  const latestRef = useRef<string | undefined>(undefined);
+  const [before, setBefore] = useState<string>();
+  const [historyFailed, setHistoryFailed] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const polling = useRef(false);
+  const latest = useRef<string | undefined>(undefined);
+  const { viewportRef, listRef, onScroll, scrollToLatest, restorePosition } = useChatScroll();
 
-  const scrollDown = () => bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-
-  const loadInitial = useCallback(async () => {
-    if (!id) return;
-    const [conv, msgs] = await Promise.all([api.conversation(id), api.messages(id)]);
-    setPeer(conv.peer);
-    setMessages(msgs.messages);
-    latestRef.current = msgs.messages.at(-1)?.created_at;
-    setTimeout(scrollDown, 50);
-  }, [id]);
+  // usePolling runs immediately. Only a completed read advances the cursor,
+  // so a send can't skip a peer's reply that arrived between polls.
+  usePolling(async () => {
+    if (polling.current) return;
+    polling.current = true;
+    try {
+      const after = latest.current;
+      const [conv, page] = await Promise.all([
+        peer ? null : api.conversation(id),
+        api.messages(id, after ? { after } : undefined),
+      ]);
+      if (conv) setPeer(conv.peer);
+      setLoadError("");
+      if (!after && page.hasMore) setBefore(page.messages[0].id);
+      if (!page.messages.length) return;
+      latest.current = page.messages.at(-1)!.id;
+      setMessages((prev) => {
+        if (prev.at(-1)?.id === after) return [...prev, ...page.messages];
+        // Keep local sends beyond this page, in server order once polled.
+        const split = after ? prev.findIndex((m) => m.id === after) + 1 : 0;
+        const seen = new Set(page.messages.map((m) => m.id));
+        const pending = prev.slice(split).filter((m) => !seen.has(m.id));
+        return [...prev.slice(0, split), ...page.messages, ...pending];
+      });
+    } catch (err) {
+      if (!peer) setLoadError(err instanceof Error ? err.message : "Failed to load");
+    } finally {
+      polling.current = false;
+    }
+  }, 2000);
 
   useEffect(() => {
-    void loadInitial().catch((err) => setError(err instanceof Error ? err.message : "Failed to load"));
-  }, [loadInitial]);
-
-  const poll = useCallback(async () => {
-    if (!id) return;
-    const since = latestRef.current;
-    const res = await api.messages(id, since);
-    if (res.messages.length) {
-      setMessages((prev) => {
-        const ids = new Set(prev.map((m) => m.id));
-        const next = [...prev];
-        for (const m of res.messages) {
-          if (!ids.has(m.id)) next.push(m);
+    const first = listRef.current?.firstElementChild;
+    if (!before || !first || historyFailed) return;
+    const observer = new IntersectionObserver(
+      async ([entry]) => {
+        if (!entry.isIntersecting) return;
+        observer.disconnect();
+        try {
+          const page = await api.messages(id, { before });
+          setMessages((prev) => [...page.messages, ...prev]);
+          setBefore(page.hasMore ? page.messages[0].id : undefined);
+        } catch {
+          setHistoryFailed(true);
         }
-        return next;
-      });
-      latestRef.current = res.messages.at(-1)?.created_at || since;
-      setTimeout(scrollDown, 30);
-    }
-  }, [id]);
+      },
+      { root: viewportRef.current, rootMargin: "800px 0px 0px" },
+    );
+    observer.observe(first);
+    return () => observer.disconnect();
+  }, [id, before, historyFailed, listRef, viewportRef]);
 
-  usePolling(poll, 2000, !!user && !!id);
+  useLayoutEffect(restorePosition, [messages, historyFailed, restorePosition]);
 
   async function onSend(e: FormEvent) {
     e.preventDefault();
@@ -63,18 +116,15 @@ export function ChatPage() {
     try {
       const res = await api.sendMessage(id, { body: text.trim() || undefined, media: file || undefined });
       setMessages((prev) => (prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]));
-      latestRef.current = res.message.created_at;
       setText("");
       setFile(null);
-      setTimeout(scrollDown, 30);
+      scrollToLatest();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Send failed");
     } finally {
       setSending(false);
     }
   }
-
-  if (!user) return null;
 
   return (
     <div className="app-shell chat-shell">
@@ -90,31 +140,18 @@ export function ChatPage() {
         )}
       </header>
 
-      <div className="messages">
-        {messages.map((m) => {
-          const mine = m.sender_id === user.id;
-          const src = mediaUrl(m.media_key);
-          return (
-            <div key={m.id} className={`bubble-row ${mine ? "mine" : "theirs"}`}>
-              <div className={`bubble ${mine ? "mine" : "theirs"}`}>
-                {m.body && <p className="bubble-text">{m.body}</p>}
-                {src && m.media_type === "image" && (
-                  <a href={src} target="_blank" rel="noreferrer">
-                    <img className="bubble-media" src={src} alt="" />
-                  </a>
-                )}
-                {src && m.media_type === "video" && (
-                  <video className="bubble-media" src={src} controls playsInline />
-                )}
-                <time>{new Date(m.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
-              </div>
-            </div>
-          );
-        })}
-        <div ref={bottomRef} />
+      <div className="messages" ref={viewportRef} onScroll={onScroll}>
+        {historyFailed && (
+          <button className="btn ghost" onClick={() => setHistoryFailed(false)}>
+            Retry loading earlier messages
+          </button>
+        )}
+        <div className="message-list" ref={listRef}>
+          <MessageRows messages={messages} userId={user.id} />
+        </div>
       </div>
 
-      {error && <p className="error pad">{error}</p>}
+      {(error || loadError) && <p className="error pad">{error || loadError}</p>}
 
       <form className="composer" onSubmit={(e) => void onSend(e)}>
         {file && (

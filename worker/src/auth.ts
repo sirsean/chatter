@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import type { Env, PublicUser, User } from "./types";
+import type { PublicUser, User } from "./types";
 
 const SESSION_COOKIE = "chatter_session";
 const SESSION_DAYS = 30;
@@ -95,7 +95,9 @@ export function sessionExpiryIso(): string {
   return d.toISOString();
 }
 
-export function setSessionCookie(c: Context<{ Bindings: Env }>, sessionId: string, expiresAt: string) {
+type CookieContext = Pick<Context, "req" | "header">;
+
+export function setSessionCookie(c: CookieContext, sessionId: string, expiresAt: string) {
   const secure = new URL(c.req.url).protocol === "https:";
   const maxAge = Math.max(0, Math.floor((Date.parse(expiresAt) - Date.now()) / 1000));
   const parts = [
@@ -109,7 +111,7 @@ export function setSessionCookie(c: Context<{ Bindings: Env }>, sessionId: strin
   c.header("Set-Cookie", parts.join("; "), { append: true });
 }
 
-export function clearSessionCookie(c: Context<{ Bindings: Env }>) {
+export function clearSessionCookie(c: CookieContext) {
   const secure = new URL(c.req.url).protocol === "https:";
   const parts = [`${SESSION_COOKIE}=`, "Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=0"];
   if (secure) parts.push("Secure");

@@ -284,10 +284,17 @@ app.get("/api/conversations/:id/messages", requireAuth({ approved: true }), asyn
   if (!(await userInConversation(c.env.DB, id, me.id))) {
     return c.json({ error: "Not found" }, 404);
   }
-  const since = c.req.query("since") || undefined;
-  const messages = await listMessages(c.env.DB, id, since);
-  await markConversationRead(c.env.DB, me.id, id, nowIso());
-  return c.json({ messages });
+  const { before, after, since } = c.req.query();
+  const cursors = [before, after, since].filter((value) => value !== undefined);
+  if (cursors.length > 1 || cursors[0] === "") {
+    return c.json({ error: "Expected a single non-empty message cursor" }, 400);
+  }
+  const page = await listMessages(c.env.DB, id, { before, after, since });
+  const latest = page.messages.at(-1);
+  if (!before && latest) {
+    await markConversationRead(c.env.DB, me.id, id, latest.created_at);
+  }
+  return c.json(page);
 });
 
 app.post("/api/conversations/:id/messages", requireAuth({ approved: true }), async (c) => {

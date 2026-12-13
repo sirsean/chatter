@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { PublicUser } from "../api";
+import type { PublicUser } from "./api";
 
 export type AuthState = {
   user: PublicUser | null;

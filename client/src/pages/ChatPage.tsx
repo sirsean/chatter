@@ -10,6 +10,13 @@ const EMOJIS = ["😀", "😂", "😍", "🥰", "😎", "🤔", "👍", "❤️"
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 
+// Older browsers need an explicit content height when the draft or line wrapping changes.
+function resizeComposer(input: HTMLTextAreaElement) {
+  const { paddingTop, paddingBottom } = getComputedStyle(input);
+  input.style.height = "auto";
+  input.style.height = `${input.scrollHeight - parseFloat(paddingTop) - parseFloat(paddingBottom)}px`;
+}
+
 const MessageRows = memo(function MessageRows({ messages, userId }: { messages: Message[]; userId: string }) {
   return messages.map((m) => {
     const side = m.sender_id === userId ? "mine" : "theirs";
@@ -52,7 +59,26 @@ function Chat({ id, user }: { id: string; user: PublicUser }) {
   const [loadError, setLoadError] = useState("");
   const polling = useRef(false);
   const latest = useRef<string | undefined>(undefined);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const { viewportRef, listRef, onScroll, scrollToLatest, restorePosition } = useChatScroll();
+
+  useLayoutEffect(() => {
+    if (CSS.supports("field-sizing", "content")) return;
+    const input = inputRef.current!;
+    let width = input.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (input.clientWidth === width) return;
+      width = input.clientWidth;
+      resizeComposer(input);
+      restorePosition();
+    });
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [restorePosition]);
+
+  useLayoutEffect(() => {
+    if (!CSS.supports("field-sizing", "content")) resizeComposer(inputRef.current!);
+  }, [text]);
 
   // usePolling runs immediately. Only a completed read advances the cursor,
   // so a send can't skip a peer's reply that arrived between polls.
@@ -106,11 +132,12 @@ function Chat({ id, user }: { id: string; user: PublicUser }) {
     return () => observer.disconnect();
   }, [id, before, historyFailed, listRef, viewportRef]);
 
-  useLayoutEffect(restorePosition, [messages, historyFailed, restorePosition]);
+  // Restore before a change in composer height can trigger a chat scroll event.
+  useLayoutEffect(restorePosition, [messages, historyFailed, text, restorePosition]);
 
   async function onSend(e: FormEvent) {
     e.preventDefault();
-    if (!id || (!text.trim() && !file)) return;
+    if (sending || (!text.trim() && !file)) return;
     setSending(true);
     setError("");
     try {
@@ -175,10 +202,19 @@ function Chat({ id, user }: { id: string; user: PublicUser }) {
               onChange={(e) => setFile(e.target.files?.[0] || null)}
             />
           </label>
-          <input
+          <textarea
+            ref={inputRef}
             className="composer-input"
+            aria-label="Message"
+            rows={1}
             value={text}
             onChange={(e) => setText(e.target.value)}
+            enterKeyHint="send"
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              if (!e.repeat) e.currentTarget.form?.requestSubmit();
+            }}
             placeholder="Message…"
             maxLength={4000}
           />

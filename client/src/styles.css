@@ -499,11 +499,20 @@ input:focus,
 .composer-row {
   display: flex;
   gap: 8px;
-  align-items: center;
+  align-items: flex-end;
 }
 
 .composer-input {
+  --line-height: 1.25em;
   flex: 1;
+  min-width: 0;
+  box-sizing: content-box;
+  field-sizing: content;
+  line-height: var(--line-height);
+  min-height: var(--line-height);
+  max-height: calc(5 * var(--line-height));
+  overflow-y: auto;
+  resize: none;
 }
 
 .icon-btn {

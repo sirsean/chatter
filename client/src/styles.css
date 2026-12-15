@@ -279,14 +279,32 @@ input:focus,
   cursor: pointer;
 }
 
-.push-banner.on,
 .push-banner:disabled {
   cursor: default;
   opacity: 0.85;
+}
+
+.push-banner.on {
+  cursor: default;
   border-style: solid;
   border-color: rgba(47, 158, 110, 0.35);
   background: rgba(47, 158, 110, 0.1);
-  color: var(--leaf);
+  color: var(--ink);
+}
+
+.push-banner summary {
+  cursor: pointer;
+  text-align: center;
+  color: var(--teal-deep);
+}
+
+.push-banner .pending-list {
+  margin-top: 10px;
+}
+
+.push-banner .btn {
+  flex-shrink: 0;
+  padding-inline: 12px;
 }
 
 .convos,

@@ -7,6 +7,12 @@ export type PublicUser = {
   status: "pending" | "approved" | "rejected";
 };
 
+export type PushRegistration = {
+  id: string;
+  created_at: string;
+  current: boolean;
+};
+
 export type Message = {
   id: string;
   conversation_id: string;
@@ -105,6 +111,13 @@ export const api = {
     return request<{ user: PublicUser }>("/api/me", { method: "PUT", body: form, headers: {} });
   },
   vapidKey: () => request<{ publicKey: string }>("/api/push/vapid-public-key"),
+  pushSubscriptions: (endpoint: string) =>
+    request<{ subscriptions: PushRegistration[] }>("/api/push/subscriptions", {
+      method: "POST",
+      body: JSON.stringify({ endpoint }),
+    }),
+  removePushSubscription: (id: string) =>
+    request<{ ok: boolean }>(`/api/push/subscriptions/${encodeURIComponent(id)}`, { method: "DELETE" }),
   pushSubscribe: (subscription: PushSubscriptionJSON) =>
     request<{ ok: boolean }>("/api/push/subscribe", {
       method: "POST",

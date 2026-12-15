@@ -139,6 +139,26 @@ describe("notifyUser", () => {
     );
   });
 
+  it("delivers once per distinct registration and stops sending to a removed browser", async () => {
+    const env = createTestEnv();
+    await seedUser(env.DB, "u1", "dad");
+    const browser = "https://fcm.googleapis.com/fcm/send/browser";
+    const app = "https://fcm.googleapis.com/fcm/send/app";
+    for (const endpoint of [browser, app, app]) {
+      await savePushSubscription(env.DB, "u1", { endpoint, keys: { p256dh: "p", auth: "a" } });
+    }
+    const send = vi.fn(async (_url: RequestInfo | URL) => new Response(null, { status: 201 }));
+    globalThis.fetch = send as typeof fetch;
+    const payload = { title: "Bowie", body: "hi" };
+    await notifyUser(env, "u1", payload);
+    expect(send.mock.calls.map(([url]) => url).sort()).toEqual([app, browser]);
+
+    await deletePushSubscription(env.DB, "u1", browser);
+    send.mockClear();
+    await notifyUser(env, "u1", payload);
+    expect(send.mock.calls.map(([url]) => url)).toEqual([app]);
+  });
+
   it("removes gone subscriptions without counting as failure", async () => {
     const env = createTestEnv();
     await seedUser(env.DB, "u1", "dad");
@@ -191,6 +211,21 @@ describe("handlePushQueue", () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+  });
+
+  it("keeps the notification tag stable across retries but distinct for identical messages", async () => {
+    const env = createTestEnv();
+    await seedUser(env.DB, "u1", "dad");
+    await savePushSubscription(env.DB, "u1", {
+      endpoint: "https://example.test/app", keys: { p256dh: "p", auth: "a" },
+    });
+    vi.mocked(buildPushPayload).mockClear();
+    globalThis.fetch = vi.fn(async () => new Response(null, { status: 201 })) as typeof fetch;
+    const job = { userId: "u1", title: "Bowie", body: "hi" };
+    const messages = [queueMessage(job).msg, queueMessage(job, 2).msg, { ...queueMessage(job).msg, id: "next" }];
+    await handlePushQueue({ messages, queue: "chatter-push" } as MessageBatch<PushJob>, env);
+    const tags = vi.mocked(buildPushPayload).mock.calls.map(([payload]) => JSON.parse(String(payload.data)).tag);
+    expect(tags).toEqual(["qid", "qid", "next"]);
   });
 
   it("acks successful jobs and retries failures", async () => {

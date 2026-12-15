@@ -433,6 +433,47 @@ describe("API integration", () => {
   });
 
   describe("push HTTP and enqueue failure", () => {
+    it("identifies the current registration privately and scopes removal to the owner", async () => {
+      const { dadCookie, bowieCookie } = await seedApprovedPair();
+      const post = (path: string, cookie: string, body: unknown) =>
+        fetchApi(path, {
+          method: "POST",
+          headers: { Cookie: cookie, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      const browser = "https://example.test/browser";
+      const app = "https://example.test/app";
+      for (const endpoint of [browser, app]) {
+        const response = await post("/api/push/subscribe", dadCookie, {
+          endpoint, keys: { p256dh: "key", auth: "secret" },
+        });
+        expect(response.status).toBe(200);
+      }
+      const path = "/api/push/subscriptions";
+      const list = async (cookie: string, endpoint = app) => {
+        const response = await post(path, cookie, { endpoint });
+        expect(response.status).toBe(200);
+        return (await json<{ subscriptions: { id: string; current: boolean; created_at: string }[] }>(response)).subscriptions;
+      };
+      expect((await post(path, "", { endpoint: app })).status).toBe(401);
+      expect(await list(bowieCookie)).toEqual([]);
+      const registrations = await list(dadCookie);
+      expect(registrations).toHaveLength(2);
+      const here = registrations.find((r) => r.current)!;
+      const other = registrations.find((r) => !r.current)!;
+      for (const r of registrations) {
+        expect(r).toEqual({ id: expect.any(String), current: expect.any(Boolean), created_at: expect.any(String) });
+      }
+      expect((await list(dadCookie, browser)).find((r) => r.current)?.id).toBe(other.id);
+      const remove = (cookie: string) =>
+        fetchApi(`${path}/${other.id}`, { method: "DELETE", headers: { Cookie: cookie } });
+      await remove(bowieCookie);
+      expect(await list(dadCookie)).toEqual(registrations);
+      expect((await remove(dadCookie)).status).toBe(200);
+      expect(await list(dadCookie)).toEqual([here]);
+      expect(await list(dadCookie, browser)).toEqual([{ ...here, current: false }]);
+    });
+
     it("subscribes and unsubscribes push endpoints", async () => {
       const { dadCookie } = await seedApprovedPair();
 

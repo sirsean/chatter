@@ -91,6 +91,7 @@ After first deploy, open the site once so the admin user is created from `ADMIN_
 
 - Works in browsers that support the Push API (Chrome/Edge/Firefox; Safari/iOS only after **Add to Home Screen**).
 - After login, tap **Enable push notifications** on the home screen.
+- If you receive duplicate alerts, open **Notifications on** in the app you want to keep. **Here** marks its registration. Compare the times shown with the original browser, then choose **Turn off** for the extra registration. This leaves other devices alone. You can re-enable a removed registration from that browser.
 - New messages enqueue a job on Cloudflare Queues (`chatter-push`); a consumer Worker delivers Web Push to the recipient’s subscriptions (with retries and a dead-letter queue).
 - Worker logs: `push.enqueued`, `push.dequeue`, `push.send`, `push.succeeded` / `push.failed`.
 

@@ -9,6 +9,7 @@ vi.mock("../../client/src/api", async () => {
       ...actual.api,
       vapidKey: vi.fn(),
       pushSubscribe: vi.fn(),
+      pushSubscriptions: vi.fn(),
     },
   };
 });
@@ -81,12 +82,12 @@ describe("getPushStatus", () => {
 
   it("returns unsupported when APIs are missing", async () => {
     mockPushEnv({ notification: false });
-    expect(await getPushStatus()).toBe("unsupported");
+    expect(await getPushStatus()).toEqual({ status: "unsupported" });
   });
 
   it("returns denied when permission is denied", async () => {
     mockPushEnv({ permission: "denied" });
-    expect(await getPushStatus()).toBe("denied");
+    expect(await getPushStatus()).toEqual({ status: "denied" });
   });
 
   it("returns off when there is no subscription", async () => {
@@ -98,10 +99,10 @@ describe("getPushStatus", () => {
         },
       } as unknown as ServiceWorkerRegistration,
     });
-    expect(await getPushStatus()).toBe("off");
+    expect(await getPushStatus()).toEqual({ status: "off" });
   });
 
-  it("returns on when a subscription exists", async () => {
+  it("checks the account and never silently re-enables a removed browser", async () => {
     mockPushEnv({
       permission: "granted",
       registration: {
@@ -110,7 +111,14 @@ describe("getPushStatus", () => {
         },
       } as unknown as ServiceWorkerRegistration,
     });
-    expect(await getPushStatus()).toBe("on");
+    const other = { id: "app", current: false, created_at: "2026-12-01T10:00:00Z" };
+    const here = { ...other, id: "browser", current: true };
+    vi.mocked(api.pushSubscriptions).mockResolvedValueOnce({ subscriptions: [other, here] });
+    expect(await getPushStatus()).toEqual({ status: "on", subscriptions: [other, here] });
+    expect(api.pushSubscriptions).toHaveBeenCalledWith("https://example");
+    vi.mocked(api.pushSubscriptions).mockResolvedValueOnce({ subscriptions: [other] });
+    expect(await getPushStatus()).toEqual({ status: "off" });
+    expect(api.pushSubscribe).not.toHaveBeenCalled();
   });
 });
 
@@ -145,7 +153,7 @@ describe("enablePush", () => {
       requestPermission: vi.fn(async () => "denied" as NotificationPermission),
     });
 
-    expect(await enablePush()).toBe("denied");
+    expect(await enablePush()).toEqual({ status: "denied" });
     expect(api.vapidKey).not.toHaveBeenCalled();
   });
 
@@ -171,7 +179,9 @@ describe("enablePush", () => {
     });
     vi.mocked(api.pushSubscribe).mockResolvedValue({ ok: true });
 
-    expect(await enablePush()).toBe("on");
+    const subscriptions = [{ id: "app", current: true, created_at: "2026-12-01T10:00:00Z" }];
+    vi.mocked(api.pushSubscriptions).mockResolvedValueOnce({ subscriptions });
+    expect(await enablePush()).toEqual({ status: "on", subscriptions });
     expect(reg.pushManager.subscribe).toHaveBeenCalled();
     expect(api.pushSubscribe).toHaveBeenCalledWith({
       endpoint: "https://fcm.example/x",

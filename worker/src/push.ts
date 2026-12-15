@@ -73,7 +73,7 @@ export async function enqueuePush(env: Env, job: PushJob): Promise<void> {
 export async function notifyUser(
   env: Env,
   userId: string,
-  payload: { title: string; body: string; url?: string },
+  payload: { title: string; body: string; url?: string; tag?: string },
 ): Promise<NotifyOutcome> {
   try {
     if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
@@ -194,6 +194,8 @@ export async function handlePushQueue(batch: MessageBatch<PushJob>, env: Env): P
       title: job.title,
       body: job.body,
       url: job.url,
+      // A partial failure can retry the same queue message on every subscription.
+      tag: msg.id,
     });
     if (outcome.ok) {
       msg.ack();

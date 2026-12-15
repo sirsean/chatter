@@ -1,4 +1,4 @@
-import { api } from "./api";
+import { api, type PushRegistration } from "./api";
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -18,34 +18,39 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   }
 }
 
-export type PushStatus = "unsupported" | "denied" | "off" | "on";
+export type PushStatus =
+  | { status: "unsupported" | "denied" | "off" }
+  | { status: "on"; subscriptions: PushRegistration[] };
 
-/** Read whether this browser already has an active push subscription. */
+/** A local subscription can outlive its registration on the signed-in account. */
 export async function getPushStatus(): Promise<PushStatus> {
-  if (!("Notification" in window) || !("PushManager" in window) || !("serviceWorker" in navigator)) {
-    return "unsupported";
+  if (!("Notification" in window) || !("PushManager" in window) || !navigator.serviceWorker) {
+    return { status: "unsupported" };
   }
-  if (Notification.permission === "denied") return "denied";
+  if (Notification.permission === "denied") return { status: "denied" };
 
   const reg = await navigator.serviceWorker.getRegistration();
-  if (!reg) return Notification.permission === "granted" ? "off" : "off";
+  const sub = await reg?.pushManager.getSubscription();
+  if (!sub) return { status: "off" };
+  return checkRegistration(sub.endpoint);
+}
 
-  const sub = await reg.pushManager.getSubscription();
-  if (sub) return "on";
-  return "off";
+async function checkRegistration(endpoint: string): Promise<PushStatus> {
+  const { subscriptions } = await api.pushSubscriptions(endpoint);
+  return subscriptions.some((s) => s.current) ? { status: "on", subscriptions } : { status: "off" };
 }
 
 export async function enablePush(): Promise<PushStatus> {
-  if (!("Notification" in window) || !("PushManager" in window)) return "unsupported";
+  if (!("Notification" in window) || !("PushManager" in window)) return { status: "unsupported" };
   const reg = await registerServiceWorker();
-  if (!reg) return "unsupported";
+  if (!reg) return { status: "unsupported" };
 
   const permission = await Notification.requestPermission();
-  if (permission === "denied") return "denied";
-  if (permission !== "granted") return "off";
+  if (permission === "denied") return { status: "denied" };
+  if (permission !== "granted") return { status: "off" };
 
   const { publicKey } = await api.vapidKey();
-  if (!publicKey) return "unsupported";
+  if (!publicKey) return { status: "unsupported" };
 
   let sub = await reg.pushManager.getSubscription();
   if (!sub) {
@@ -55,5 +60,5 @@ export async function enablePush(): Promise<PushStatus> {
     });
   }
   await api.pushSubscribe(sub.toJSON());
-  return "on";
+  return checkRegistration(sub.endpoint);
 }

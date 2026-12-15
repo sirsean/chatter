@@ -406,6 +406,26 @@ app.get("/api/push/vapid-public-key", requireAuth({ approved: true }), async (c)
   return c.json({ publicKey: c.env.VAPID_PUBLIC_KEY || "" });
 });
 
+// Compare on the server so other subscriptions' endpoints and keys stay private.
+app.post("/api/push/subscriptions", requireAuth({ approved: true }), async (c) => {
+  const { endpoint } = await c.req.json<{ endpoint?: string }>();
+  if (typeof endpoint !== "string" || !endpoint) return c.json({ error: "endpoint required" }, 400);
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, created_at, endpoint = ? AS current FROM push_subscriptions
+     WHERE user_id = ? ORDER BY created_at DESC, id`,
+  )
+    .bind(endpoint, c.get("user").id)
+    .all<{ id: string; created_at: string; current: number }>();
+  return c.json({ subscriptions: results.map((row) => ({ ...row, current: Boolean(row.current) })) });
+});
+
+app.delete("/api/push/subscriptions/:id", requireAuth({ approved: true }), async (c) => {
+  await c.env.DB.prepare("DELETE FROM push_subscriptions WHERE user_id = ? AND id = ?")
+    .bind(c.get("user").id, c.req.param("id"))
+    .run();
+  return c.json({ ok: true });
+});
+
 app.post("/api/push/subscribe", requireAuth({ approved: true }), async (c) => {
   const me = c.get("user");
   const body = await c.req.json<{

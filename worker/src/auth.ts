@@ -142,15 +142,15 @@ export async function deleteSession(db: D1Database, sessionId: string): Promise<
   await db.prepare("DELETE FROM sessions WHERE id = ?").bind(sessionId).run();
 }
 
-export async function getUserBySession(db: D1Database, sessionId: string): Promise<User | null> {
+export async function getUserBySession(db: D1Database, sessionId: string) {
   const row = await db
     .prepare(
-      `SELECT u.* FROM sessions s
+      `SELECT u.*, s.expires_at AS session_expires FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.id = ? AND s.expires_at > ?`,
     )
     .bind(sessionId, nowIso())
-    .first<User>();
+    .first<User & { session_expires: string }>();
   return row ?? null;
 }
 

@@ -5,7 +5,7 @@ export type AuthState = {
   user: PublicUser | null;
   loading: boolean;
   refresh: () => Promise<void>;
-  setUser: (user: PublicUser | null) => void;
+  setUser: (user: PublicUser | null, expiresAt?: string) => void;
 };
 
 export const AuthContext = createContext<AuthState | null>(null);

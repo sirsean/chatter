@@ -47,7 +47,7 @@ export function createMockR2() {
     async head(key: string) {
       return objects.has(key) ? ({} as R2Object) : null;
     },
-    async delete() {},
+    async delete(key: string) { objects.delete(key); },
     async list() {
       return { objects: [], truncated: false };
     },

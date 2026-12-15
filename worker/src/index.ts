@@ -35,7 +35,7 @@ import {
   putMediaObject,
 } from "./media";
 import { deletePushSubscription, enqueuePush, handlePushQueue, savePushSubscription } from "./push";
-import type { AppVariables, Env, PushJob } from "./types";
+import type { AppVariables, Env, Message, PushJob } from "./types";
 
 type App = { Bindings: Env; Variables: AppVariables };
 
@@ -71,6 +71,9 @@ const requireAuth = (opts: { admin?: boolean; approved?: boolean } = {}) =>
     if (!sid) return c.json({ error: "Unauthorized" }, 401);
     const user = await getUserBySession(c.env.DB, sid);
     if (!user) return c.json({ error: "Unauthorized" }, 401);
+    // The session cookie may have changed in another tab since this work was queued.
+    const expected = c.req.header("X-Chatter-User");
+    if (expected && expected !== user.id) return c.json({ error: "Account changed" }, 401);
     if (opts.admin && user.role !== "admin") return c.json({ error: "Forbidden" }, 403);
     if (opts.approved && user.role === "user" && user.status !== "approved") {
       return c.json({ error: "Account not approved", status: user.status }, 403);
@@ -137,7 +140,7 @@ app.post("/api/auth/login", async (c) => {
 
   const session = await createSession(c.env.DB, user.id);
   setSessionCookie(c, session.id, session.expires_at);
-  return c.json({ user: toPublicUser(user) });
+  return c.json({ user: toPublicUser(user), expiresAt: session.expires_at });
 });
 
 app.post("/api/auth/logout", async (c) => {
@@ -154,6 +157,7 @@ app.get("/api/auth/me", async (c) => {
   if (!user) return c.json({ user: null });
   return c.json({
     user: toPublicUser(user),
+    expiresAt: user.session_expires,
     gate: user.role === "user" && user.status !== "approved" ? user.status : undefined,
   });
 });
@@ -284,15 +288,21 @@ app.get("/api/conversations/:id/messages", requireAuth({ approved: true }), asyn
   if (!(await userInConversation(c.env.DB, id, me.id))) {
     return c.json({ error: "Not found" }, 404);
   }
-  const { before, after, since } = c.req.query();
+  const { before, after, since, mode } = c.req.query();
   const cursors = [before, after, since].filter((value) => value !== undefined);
   if (cursors.length > 1 || cursors[0] === "") {
     return c.json({ error: "Expected a single non-empty message cursor" }, 400);
   }
   const page = await listMessages(c.env.DB, id, { before, after, since });
   const latest = page.messages.at(-1);
-  if (!before && latest) {
-    await markConversationRead(c.env.DB, me.id, id, latest.created_at);
+  if (!before && mode !== "prefetch") {
+    // After a background catch-up, opening the chat may return an empty delta.
+    // Mark only the cursor the client displayed, never a newer unseen message.
+    const viewed = latest ?? (after && mode === "read"
+      ? await c.env.DB.prepare("SELECT created_at FROM messages WHERE conversation_id = ? AND id = ?")
+          .bind(id, after).first<{ created_at: string }>()
+      : null);
+    if (viewed) await markConversationRead(c.env.DB, me.id, id, viewed.created_at);
   }
   return c.json(page);
 });
@@ -302,6 +312,21 @@ app.post("/api/conversations/:id/messages", requireAuth({ approved: true }), asy
   const conversationId = c.req.param("id");
   if (!(await userInConversation(c.env.DB, conversationId, me.id))) {
     return c.json({ error: "Not found" }, 404);
+  }
+
+  // Old clients can omit the key. A queued send reuses its UUID on every attempt.
+  const key = c.req.header("Idempotency-Key");
+  if (key !== undefined && (!c.req.header("X-Chatter-User") ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(key))) {
+    return c.json({ error: "Invalid send identity" }, 400);
+  }
+  const id = key ?? newId();
+  const existing = () => c.env.DB.prepare(
+    "SELECT * FROM messages WHERE id = ? AND conversation_id = ? AND sender_id = ?",
+  ).bind(id, conversationId, me.id).first<Message>();
+  if (key) {
+    const message = await existing();
+    if (message) return c.json({ message });
   }
 
   const contentType = c.req.header("Content-Type") || "";
@@ -336,14 +361,20 @@ app.post("/api/conversations/:id/messages", requireAuth({ approved: true }), asy
     return c.json({ error: "Message must include text or media" }, 400);
   }
 
-  const id = newId();
   const created_at = nowIso();
-  await c.env.DB.prepare(
+  const inserted = await c.env.DB.prepare(
     `INSERT INTO messages (id, conversation_id, sender_id, body, media_key, media_type, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING RETURNING id`,
   )
     .bind(id, conversationId, me.id, body, media_key, media_type, created_at)
-    .run();
+    .first();
+  if (!inserted) {
+    // Only the winning insert sends a push. Concurrent uploads use separate R2 keys.
+    if (media_key) await c.env.MEDIA.delete(media_key);
+    const message = await existing();
+    if (message) return c.json({ message });
+    return c.json({ error: "Message ID in use" }, 409);
+  }
 
   await markConversationRead(c.env.DB, me.id, conversationId, created_at);
 

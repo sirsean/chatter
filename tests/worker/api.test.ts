@@ -99,6 +99,54 @@ describe("API integration", () => {
     return { conversationId: conv.id, bowieId: bowie.id };
   }
 
+  it("marks prefetched history read only when the chat opens, even for an empty delta", async () => {
+    const { dadCookie, bowieCookie } = await seedApprovedPair();
+    const { conversationId } = await startChat(dadCookie);
+    const path = `/api/conversations/${conversationId}/messages`;
+    const headers = { Cookie: bowieCookie };
+    const unread = async () => (await json<{ conversations: { unread_count: number }[] }>(
+      await fetchApi("/api/conversations", { headers }),
+    )).conversations[0].unread_count;
+    await fetchApi(path, { method: "POST", headers: { Cookie: dadCookie }, body: JSON.stringify({ body: "hello" }) });
+    const preview = await json<{ messages: { id: string }[] }>(await fetchApi(path + "?mode=prefetch", { headers }));
+    expect(await unread()).toBe(1);
+    const delta = await fetchApi(path + "?mode=read&after=" + preview.messages[0].id, { headers });
+    expect(await json(delta)).toEqual({ messages: [], hasMore: false });
+    expect(await unread()).toBe(0);
+  });
+
+  it("binds queued sends to the session and deduplicates concurrent and replayed sends", async () => {
+    const { dadCookie, bowieCookie } = await seedApprovedPair();
+    const { conversationId, bowieId } = await startChat(dadCookie);
+    const me = await json<{ user: { id: string }; expiresAt: string }>(
+      await fetchApi("/api/auth/me", { headers: { Cookie: dadCookie } }),
+    );
+    expect(Date.parse(me.expiresAt)).toBeGreaterThan(Date.now());
+    const path = `/api/conversations/${conversationId}/messages`;
+    const id = crypto.randomUUID();
+    const send = (cookie: string, owner: string, key = id) => {
+      const form = new FormData();
+      form.set("media", new File(["photo"], "photo.jpg", { type: "image/jpeg" }));
+      return fetchApi(path, {
+        method: "POST",
+        headers: { Cookie: cookie, "Idempotency-Key": key, "X-Chatter-User": owner },
+        body: form,
+      });
+    };
+    expect((await send(bowieCookie, me.user.id)).status).toBe(401);
+    expect((await send(dadCookie, me.user.id, "invalid")).status).toBe(400);
+    expect(env._sent).toHaveLength(0);
+    const results = await Promise.all([send(dadCookie, me.user.id), send(dadCookie, me.user.id)]);
+    const original = await json(results[0]);
+    expect(original).toMatchObject({ message: { id, sender_id: me.user.id, media_type: "image" } });
+    expect(await json(results[1])).toEqual(original);
+    expect(await json(await send(dadCookie, me.user.id))).toEqual(original);
+    expect((await send(bowieCookie, bowieId)).status).toBe(409);
+    expect(env._sent).toHaveLength(1);
+    expect(env._media.size).toBe(1);
+    expect((await env.DB.prepare("SELECT id FROM messages").all()).results).toEqual([{ id }]);
+  });
+
   it("bootstraps admin on first request and rejects bad admin login", async () => {
     const bad = await fetchApi("/api/admin/login", {
       method: "POST",

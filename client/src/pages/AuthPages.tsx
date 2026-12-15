@@ -22,8 +22,8 @@ export function LoginPage() {
     setBusy(true);
     setError("");
     try {
-      const { user: loggedIn } = await api.login({ username, password });
-      setUser(loggedIn);
+      const { user: loggedIn, expiresAt } = await api.login({ username, password });
+      setUser(loggedIn, expiresAt);
       navigate("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");

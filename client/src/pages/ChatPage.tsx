@@ -1,6 +1,8 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, displayName, mediaUrl, type Message, type PublicUser } from "../api";
+import { displayName, mediaUrl, type Message, type PublicUser } from "../api";
+import { SyncStatus, useChats, useChatStore } from "../chats";
+import type { Outgoing } from "../chatStore";
 import { useAuth } from "../auth";
 import { Avatar } from "../components/Avatar";
 import { useChatScroll } from "../hooks/useChatScroll";
@@ -17,27 +19,49 @@ function resizeComposer(input: HTMLTextAreaElement) {
   input.style.height = `${input.scrollHeight - parseFloat(paddingTop) - parseFloat(paddingBottom)}px`;
 }
 
-const MessageRows = memo(function MessageRows({ messages, userId }: { messages: Message[]; userId: string }) {
-  return messages.map((m) => {
-    const side = m.sender_id === userId ? "mine" : "theirs";
-    const src = mediaUrl(m.media_key);
-    return (
-      <div key={m.id} className={`bubble-row ${side}`}>
-        <div className={`bubble ${side}`}>
-          {m.body && <p className="bubble-text">{m.body}</p>}
-          {src && m.media_type === "image" && (
-            <a href={src} target="_blank" rel="noreferrer">
-              <img className="bubble-media" src={src} alt="View image" loading="lazy" />
-            </a>
-          )}
-          {src && m.media_type === "video" && (
-            <video className="bubble-media" src={src} preload="metadata" controls playsInline />
-          )}
-          <time>{timeFormat.format(new Date(m.created_at))}</time>
-        </div>
+const Bubble = memo(function Bubble({ message: m, mine, item }: {
+  message: Message;
+  mine: boolean;
+  item?: Outgoing;
+}) {
+  const store = useChatStore();
+  const side = mine ? "mine" : "theirs";
+  const [preview, setPreview] = useState<string>();
+  // Keep the local media displayed through acknowledgement. Switching to the
+  // remote URL mid-animation would blank the image or restart the video.
+  const file = useRef(item?.file).current;
+  useEffect(() => {
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  const src = preview || mediaUrl(m.media_key);
+  return (
+    <div className={`bubble-row ${side}`}>
+      <div className={`bubble ${side}${item ? " pending" : ""}`}>
+        {m.body && <p className="bubble-text">{m.body}</p>}
+        {src && m.media_type === "image" && (
+          <a href={src} target="_blank" rel="noreferrer">
+            <img className="bubble-media" src={src} alt="View image" loading="lazy" />
+          </a>
+        )}
+        {src && m.media_type === "video" && (
+          <video className="bubble-media" src={src} preload="metadata" controls playsInline />
+        )}
+        {item?.failure && (
+          <div className="send-failure">
+            <span role="alert">{item.failure}</span>
+            <button type="button" onClick={() => store.retry(item)}>Retry</button>
+            <button type="button" onClick={() => void store.discard(item)}>Remove</button>
+          </div>
+        )}
+        <time dateTime={m.created_at}>
+          {item ? (item.failure ? "Not sent" : "Pending") : timeFormat.format(new Date(m.created_at))}
+        </time>
       </div>
-    );
-  });
+    </div>
+  );
 });
 
 export function ChatPage() {
@@ -47,18 +71,24 @@ export function ChatPage() {
 }
 
 function Chat({ id, user }: { id: string; user: PublicUser }) {
-  const [peer, setPeer] = useState<PublicUser | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
+  const { store, threads, queue } = useChats();
+  const thread = threads[id];
+  const peer = thread?.peer;
+  const before = thread?.before;
+  const messages = useMemo(() => {
+    const sent = thread?.messages ?? [];
+    const ids = new Set(sent.map((m) => m.id));
+    const pending = queue.filter((row) => row.message.conversation_id === id && !ids.has(row.message.id));
+    return [
+      ...sent.map((message) => ({ message, item: undefined })),
+      ...pending.map((item) => ({ message: item.message, item })),
+    ];
+  }, [thread, queue, id]);
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
-  const [error, setError] = useState("");
-  const [sending, setSending] = useState(false);
-  const [before, setBefore] = useState<string>();
   const [historyFailed, setHistoryFailed] = useState(false);
   const [loadError, setLoadError] = useState("");
-  const polling = useRef(false);
-  const latest = useRef<string | undefined>(undefined);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const { viewportRef, listRef, onScroll, scrollToLatest, restorePosition } = useChatScroll();
 
@@ -80,34 +110,13 @@ function Chat({ id, user }: { id: string; user: PublicUser }) {
     if (!CSS.supports("field-sizing", "content")) resizeComposer(inputRef.current!);
   }, [text]);
 
-  // usePolling runs immediately. Only a completed read advances the cursor,
-  // so a send can't skip a peer's reply that arrived between polls.
+  useEffect(() => { void store.open(id); }, [store, id]);
   usePolling(async () => {
-    if (polling.current) return;
-    polling.current = true;
     try {
-      const after = latest.current;
-      const [conv, page] = await Promise.all([
-        peer ? null : api.conversation(id),
-        api.messages(id, after ? { after } : undefined),
-      ]);
-      if (conv) setPeer(conv.peer);
+      await store.sync(id);
       setLoadError("");
-      if (!after && page.hasMore) setBefore(page.messages[0].id);
-      if (!page.messages.length) return;
-      latest.current = page.messages.at(-1)!.id;
-      setMessages((prev) => {
-        if (prev.at(-1)?.id === after) return [...prev, ...page.messages];
-        // Keep local sends beyond this page, in server order once polled.
-        const split = after ? prev.findIndex((m) => m.id === after) + 1 : 0;
-        const seen = new Set(page.messages.map((m) => m.id));
-        const pending = prev.slice(split).filter((m) => !seen.has(m.id));
-        return [...prev.slice(0, split), ...page.messages, ...pending];
-      });
     } catch (err) {
       if (!peer) setLoadError(err instanceof Error ? err.message : "Failed to load");
-    } finally {
-      polling.current = false;
     }
   }, 2000);
 
@@ -119,9 +128,7 @@ function Chat({ id, user }: { id: string; user: PublicUser }) {
         if (!entry.isIntersecting) return;
         observer.disconnect();
         try {
-          const page = await api.messages(id, { before });
-          setMessages((prev) => [...page.messages, ...prev]);
-          setBefore(page.hasMore ? page.messages[0].id : undefined);
+          await store.older(id, before);
         } catch {
           setHistoryFailed(true);
         }
@@ -130,27 +137,20 @@ function Chat({ id, user }: { id: string; user: PublicUser }) {
     );
     observer.observe(first);
     return () => observer.disconnect();
-  }, [id, before, historyFailed, listRef, viewportRef]);
+  }, [store, id, before, historyFailed, listRef, viewportRef]);
 
   // Restore before a change in composer height can trigger a chat scroll event.
   useLayoutEffect(restorePosition, [messages, historyFailed, text, restorePosition]);
 
-  async function onSend(e: FormEvent) {
+  function onSend(e: FormEvent) {
     e.preventDefault();
-    if (sending || (!text.trim() && !file)) return;
-    setSending(true);
-    setError("");
-    try {
-      const res = await api.sendMessage(id, { body: text.trim() || undefined, media: file || undefined });
-      setMessages((prev) => (prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]));
-      setText("");
-      setFile(null);
-      scrollToLatest();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Send failed");
-    } finally {
-      setSending(false);
-    }
+    if (!text.trim() && !file) return;
+    store.enqueue(id, text.trim(), file);
+    setText("");
+    setFile(null);
+    setEmojiOpen(false);
+    inputRef.current?.focus({ preventScroll: true });
+    scrollToLatest();
   }
 
   return (
@@ -167,6 +167,7 @@ function Chat({ id, user }: { id: string; user: PublicUser }) {
         )}
       </header>
 
+      <SyncStatus />
       <div className="messages" ref={viewportRef} onScroll={onScroll}>
         {historyFailed && (
           <button className="btn ghost" onClick={() => setHistoryFailed(false)}>
@@ -174,13 +175,15 @@ function Chat({ id, user }: { id: string; user: PublicUser }) {
           </button>
         )}
         <div className="message-list" ref={listRef}>
-          <MessageRows messages={messages} userId={user.id} />
+          {messages.map(({ message, item }) => (
+            <Bubble key={message.id} message={message} mine={message.sender_id === user.id} item={item} />
+          ))}
         </div>
       </div>
 
-      {(error || loadError) && <p className="error pad">{error || loadError}</p>}
+      {loadError && !peer && <p className="error pad">{loadError}</p>}
 
-      <form className="composer" onSubmit={(e) => void onSend(e)}>
+      <form className="composer" onSubmit={onSend}>
         {file && (
           <div className="attach-preview">
             <span>{file.name}</span>
@@ -199,7 +202,10 @@ function Chat({ id, user }: { id: string; user: PublicUser }) {
               type="file"
               accept="image/*,video/mp4,video/webm,video/quicktime"
               hidden
-              onChange={(e) => setFile(e.target.files?.[0] || null)}
+              onChange={(e) => {
+                setFile(e.target.files?.[0] || null);
+                e.target.value = "";
+              }}
             />
           </label>
           <textarea
@@ -218,7 +224,7 @@ function Chat({ id, user }: { id: string; user: PublicUser }) {
             placeholder="Message…"
             maxLength={4000}
           />
-          <button className="btn primary send" type="submit" disabled={sending || (!text.trim() && !file)}>
+          <button className="btn primary send" type="submit" disabled={!text.trim() && !file}>
             Send
           </button>
         </div>

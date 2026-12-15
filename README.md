@@ -87,6 +87,14 @@ npm run deploy
 
 After first deploy, open the site once so the admin user is created from `ADMIN_BOOTSTRAP_PASSWORD`, then rotate/remove that secret if you prefer.
 
+## Local chats and updates
+
+- The production build versions the service worker from the app files. It installs the new shell before removing the previous version. A fresh home screen reloads automatically. During use, **Update ready · Reload** lets you finish your draft first.
+- IndexedDB keeps a separate chat list, recent messages and outbox per account. Home preloads the eight most recent chats, up to two changed chats per poll. This preserves unread counts. Opening a chat resumes from its last server cursor and older messages load on scroll. The local history window normally holds up to 240 messages per chat.
+- Text and attachments appear immediately. Pending messages survive a restart when browser storage is available. Keep the app open or reopen it to resume sending. Network errors retry automatically. Rejected sends offer **Retry** and **Remove**.
+- The Worker checks the expected account on sync and uses the queued UUID as the message primary key to prevent duplicate inserts and pushes. Older clients can still send without a key.
+- A public profile and the server session expiry allow offline startup. Signing out removes this profile. Local history and unsent items remain on the device for that account. Clearing site data removes them, including any unsent messages. The app shell cache excludes API responses and private media. Previously sent photos and videos can require a connection.
+
 ## Push notifications
 
 - Works in browsers that support the Push API (Chrome/Edge/Firefox; Safari/iOS only after **Add to Home Screen**).

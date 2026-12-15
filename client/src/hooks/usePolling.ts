@@ -31,11 +31,13 @@ export function usePolling(fn: () => void | Promise<void>, intervalMs: number, e
       }
     };
     document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("online", onVis);
 
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("online", onVis);
     };
   }, [intervalMs, enabled]);
 }

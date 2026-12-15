@@ -1,10 +1,11 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, displayName, type ConversationListItem, type PublicUser } from "../api";
 import { useAuth } from "../auth";
 import { Avatar } from "../components/Avatar";
 import { usePolling } from "../hooks/usePolling";
 import { PushSettings } from "../components/PushSettings";
+import { SyncStatus, useChats } from "../chats";
 
 function previewText(c: ConversationListItem): string {
   const m = c.last_message;
@@ -28,16 +29,16 @@ function formatTime(iso: string | undefined): string {
 export function HomePage() {
   const { user, setUser } = useAuth();
   const navigate = useNavigate();
-  const [conversations, setConversations] = useState<ConversationListItem[]>([]);
+  const { store, conversations: saved, queue } = useChats();
   const [peers, setPeers] = useState<PublicUser[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const load = useCallback(async () => {
-    const res = await api.conversations();
-    setConversations(res.conversations);
-  }, []);
-
-  usePolling(load, 3000, !!user);
+  usePolling(() => store.refreshList(), 3000);
+  const pending = new Map(queue.map((item) => [item.message.conversation_id, item]));
+  const conversations = (saved ?? []).map((chat) => {
+    const item = pending.get(chat.id);
+    return item ? { ...chat, last_message: item.message } : chat;
+  }).sort((a, b) => (b.last_message?.created_at ?? "").localeCompare(a.last_message?.created_at ?? ""));
 
   async function openPicker() {
     const res = await api.users();
@@ -47,6 +48,7 @@ export function HomePage() {
 
   async function startChat(peerId: string) {
     const res = await api.createConversation(peerId);
+    store.rememberChat(res);
     setPickerOpen(false);
     navigate(`/chat/${res.id}`);
   }
@@ -83,9 +85,10 @@ export function HomePage() {
             Start a chat
           </button>
         </div>
+        <SyncStatus />
         <PushSettings key={user.id} />
 
-        {conversations.length === 0 ? (
+        {!saved ? null : conversations.length === 0 ? (
           <div className="empty-state">
             <p>No chats yet.</p>
             <p className="muted">Start a chat with someone who’s been approved.</p>
@@ -102,7 +105,10 @@ export function HomePage() {
                       <span className="muted small">{formatTime(c.last_message?.created_at)}</span>
                     </div>
                     <div className="convo-bottom">
-                      <span className="preview">{previewText(c)}</span>
+                      <span className="preview">
+                        {pending.has(c.id) && (pending.get(c.id)?.failure ? "Not sent · " : "Pending · ")}
+                        {previewText(c)}
+                      </span>
                       {c.unread_count > 0 && <span className="badge">{c.unread_count}</span>}
                     </div>
                   </div>

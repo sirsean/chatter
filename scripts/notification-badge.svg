@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <!-- Export from the repository root with
+    node -e "require('sharp')('scripts/notification-badge.svg').png().toFile('client/public/notification-badge.png')"
+  -->
+  <!-- The status bar uses only the silhouette. Keep the star transparent. -->
+  <path fill="white" fill-rule="evenodd" d="
+    M48 8C25 8 8 23 8 44C8 56 14 66 23 72
+    Q25 74 20 85Q19 89 24 88Q34 86 41 80
+    C70 83 88 66 88 44C88 23 71 8 48 8Z
+    M46 22Q48 18 50 22L56 34L69 36Q73 37 70 40
+    L60 50L62 63Q63 67 59 65L48 59L37 65Q33 67 34 63
+    L36 50L26 40Q23 37 27 36L40 34Z"/>
+</svg>

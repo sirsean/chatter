@@ -16,6 +16,7 @@ export default defineConfig({
       const files = [
         ...Object.keys(bundle).filter((file) => /\.(html|js|css)$/.test(file)),
         "manifest.webmanifest", "favicon.ico", "favicon.png", "icon-192.png", "icon-512.png",
+        "notification-badge.png",
       ].sort();
       const hash = createHash("sha256").update(source);
       for (const file of files) hash.update(file).update(readFileSync(path.join(dir, file)));
